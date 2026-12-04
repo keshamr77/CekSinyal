@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
-import re
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -22,10 +21,11 @@ SINR_UNIT_CHOICES = ("auto", "db", "deci_db")
 CONFIG_ENV_VAR = "CEKSINYAL_CONFIG"
 KOS_UNSET = "belum-diatur"
 
-ENV_TELEGRAM_TOKEN = "TELEGRAM_BOT_TOKEN"
-ENV_TELEGRAM_CHAT = "TELEGRAM_CHAT_ID"
 ENV_GOOGLE_CREDENTIALS = "GOOGLE_CREDENTIALS_FILE"
 ENV_SPREADSHEET_ID = "GOOGLE_SPREADSHEET_ID"
+# Sisa bot Telegram yang sudah dihapus (2026-12-04): masih boleh ada di config.yaml/.env lama, cukup diperingatkan.
+LEGACY_SECTIONS = ("telegram",)
+LEGACY_ENV = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 
 
 class ConfigError(ValueError):
@@ -103,21 +103,6 @@ class SheetsConfig:
         return bool(self.enabled and self.spreadsheet_id and self.credentials_file)
 
 
-@dataclass
-class TelegramConfig:
-    enabled: bool = True  # hanya aktif kalau token dan chat id ada di .env
-    token: str = field(default="", repr=False)
-    chat_id: str = ""
-    alert_cooldown_minutes: float = 15.0
-    daily_summary_time: str = "21:00"  # waktu lokal (lihat timezone_offset_hours); kosong = tanpa ringkasan
-    weak_rsrp_dbm: float = -100.0
-    timeout_seconds: float = 15.0
-
-    @property
-    def active(self) -> bool:
-        return bool(self.enabled and self.token and self.chat_id)
-
-
 DASHBOARD_MODES = ("auto", "sqlite", "sheets")
 
 
@@ -147,12 +132,11 @@ class Config:
     raw_dir: Path = Path("data/raw")
     report_dir: Path = Path("data/reports")
     adb_path: str = "adb"
-    timezone_offset_hours: float = 7.0  # WIB; dipakai untuk tampilan waktu, laporan, dan ringkasan harian
+    timezone_offset_hours: float = 7.0  # WIB; dipakai untuk tampilan waktu, dan laporan
     collector: CollectorConfig = field(default_factory=CollectorConfig)
     diagnosis: Thresholds = field(default_factory=Thresholds)
     speedtest: SpeedtestConfig = field(default_factory=SpeedtestConfig)
     sheets: SheetsConfig = field(default_factory=SheetsConfig)
-    telegram: TelegramConfig = field(default_factory=TelegramConfig)
     dashboard: DashboardConfig = field(default_factory=DashboardConfig)
     devices: list[DeviceConfig] = field(default_factory=list)
     source: Path | None = None
@@ -234,6 +218,7 @@ def load_config(path: str | Path | None = None) -> Config:
 
 def _build(data: dict[str, Any], base: Path, source: Path | None) -> Config:
     cfg = Config(source=source)
+    _warn_legacy(data)
     cfg.kos = str(data.get("kos") or cfg.kos).strip()
     cfg.database = _resolve(base, data.get("database", cfg.database))
     cfg.raw_dir = _resolve(base, data.get("raw_dir", cfg.raw_dir))
@@ -269,17 +254,6 @@ def _build(data: dict[str, Any], base: Path, source: Path | None) -> Config:
     cfg.sheets.spreadsheet_id = (cfg.sheets.spreadsheet_id or os.environ.get(ENV_SPREADSHEET_ID, "")).strip()
     cred = sheets.get("credentials_file") or os.environ.get(ENV_GOOGLE_CREDENTIALS)
     cfg.sheets.credentials_file = _resolve(base, cred) if cred else None
-
-    _fill(cfg.telegram, _section(data, "telegram"), "telegram", skip=("token", "chat_id"), minimums={
-        "alert_cooldown_minutes": 0, "timeout_seconds": 1,
-    })
-    # Rahasia hanya dari lingkungan/.env, tidak pernah dari config.yaml.
-    cfg.telegram.token = os.environ.get(ENV_TELEGRAM_TOKEN, "").strip()
-    cfg.telegram.chat_id = os.environ.get(ENV_TELEGRAM_CHAT, "").strip()
-    if cfg.telegram.daily_summary_time and not re.fullmatch(
-        r"([01]?\d|2[0-3]):[0-5]\d", cfg.telegram.daily_summary_time
-    ):
-        raise ConfigError("telegram.daily_summary_time harus berformat JJ:MM (mis. \"21:00\")")
 
     dash = _section(data, "dashboard")
     _fill(cfg.dashboard, dash, "dashboard", skip=("kos_aliases",), minimums={
@@ -319,6 +293,15 @@ def _build(data: dict[str, Any], base: Path, source: Path | None) -> Config:
         )
     _check_multi_sim(cfg.devices)
     return cfg
+
+
+def _warn_legacy(data: dict[str, Any]) -> None:
+    """Satu baris peringatan kalau config.yaml/.env masih punya pengaturan bot Telegram (sudah dihapus)."""
+    found = [f"bagian '{name}:' di config.yaml" for name in LEGACY_SECTIONS if name in data]
+    found += [f"{key} di .env" for key in LEGACY_ENV if os.environ.get(key, "").strip()]
+    if found:
+        log.warning("config: %s diabaikan, bot Telegram sudah dihapus dari CekSinyal (boleh dihapus)",
+                    ", ".join(found))
 
 
 def _check_multi_sim(devices: list[DeviceConfig]) -> None:

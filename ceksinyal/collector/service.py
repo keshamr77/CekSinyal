@@ -394,7 +394,7 @@ class Collector:
             verb = "terputus" if state.connected else "belum terhubung"
             operators = self._operators_for(serial)
             log.warning("HP %s (%s) %s: %s", serial, ", ".join(o or "?" for o in operators), verb, why)
-            for operator in operators:  # satu kejadian per operator, supaya alert tiap operator tercatat
+            for operator in operators:  # satu kejadian per operator, supaya kejadian tiap operator tercatat
                 self._event(operator, f"HP {serial} {verb}: {why}")
         state.connected = False
         state.prop_alpha = None  # bisa saja HP/SIM diganti; baca ulang saat tersambung lagi

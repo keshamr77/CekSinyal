@@ -6,7 +6,6 @@ import pytest
 
 from ceksinyal import db, runner, selftest
 from ceksinyal.__main__ import main, warn_kos
-from ceksinyal.bot.telegram import TelegramError
 from ceksinyal.collector.adb import AdbError, AdbNotFoundError, DeviceInfo
 from ceksinyal.config import Config, DeviceConfig
 from ceksinyal.runner import Part, Supervisor
@@ -126,7 +125,7 @@ def test_build_parts_minimal(cfg):
     text = " | ".join(inactive)
     assert "speedtest: tidak ada devices[].source_ip" in text
     assert "uploader Sheets: spreadsheet_id belum diisi" in text
-    assert "bot Telegram: TELEGRAM_BOT_TOKEN" in text
+    assert len(inactive) == 2 and "bot" not in text.lower() and "telegram" not in text.lower()
 
 
 def test_build_parts_all(cfg, tmp_path):
@@ -134,13 +133,12 @@ def test_build_parts_all(cfg, tmp_path):
     cred = tmp_path / "sa.json"
     cred.write_text("{}", encoding="utf-8")
     cfg.sheets.spreadsheet_id, cfg.sheets.credentials_file = "ABC", cred
-    cfg.telegram.token, cfg.telegram.chat_id = "1:x", "5"
     parts, inactive = runner.build_parts(cfg, FakeAdb(), threading.Event())
-    assert [p.name for p in parts] == ["collector", "diagnosis", "speedtest", "uploader", "bot"] and inactive == []
+    assert [p.name for p in parts] == ["collector", "diagnosis", "speedtest", "uploader"] and inactive == []
     assert parts[0].blocking and parts[3].interval == 300
-    cfg.speedtest.enabled = cfg.telegram.enabled = cfg.sheets.enabled = False
+    cfg.speedtest.enabled = cfg.sheets.enabled = False
     parts, inactive = runner.build_parts(cfg, FakeAdb(), threading.Event())
-    assert [p.name for p in parts] == ["collector", "diagnosis"] and len(inactive) == 3
+    assert [p.name for p in parts] == ["collector", "diagnosis"] and len(inactive) == 2
 
 
 def test_run_collects_until_stopped(cfg, monkeypatch):
@@ -217,19 +215,6 @@ class FakeBackend:
         return "CekSinyal Bersama"
 
 
-class FakeClient:
-    def __init__(self, error=None):
-        self.error, self.sent = error, []
-
-    def get_me(self):
-        if self.error:
-            raise self.error
-        return "ceksinyal_bot"
-
-    def send(self, text):
-        self.sent.append(text)
-
-
 def status(checks):
     return {c.name: c.status for c in checks}
 
@@ -244,16 +229,13 @@ def test_selftest_all_ok(cfg, tmp_path):
     cred = tmp_path / "sa.json"
     cred.write_text("{}", encoding="utf-8")
     cfg.sheets.spreadsheet_id, cfg.sheets.credentials_file = "ABC", cred
-    cfg.telegram.token, cfg.telegram.chat_id = "1:x", "5"
-    client = FakeClient()
-    checks = run_checks(cfg, FakeAdb({"HP1": ("device", LTE_TEXT)}), backend_factory=lambda c: FakeBackend(),
-                        client=client, send_test=True)
+    checks = run_checks(cfg, FakeAdb({"HP1": ("device", LTE_TEXT)}), backend_factory=lambda c: FakeBackend())
     assert set(status(checks).values()) == {"OK"}, checks
     assert selftest.exit_code(checks) == 0
     by_name = {c.name: c.detail for c in checks}
     assert "Telkomsel: LTE, RSRP -98" in by_name["HP HP1"]
-    assert "CekSinyal Bersama" in by_name["Google Sheets"] and "@ceksinyal_bot" in by_name["bot Telegram"]
-    assert len(client.sent) == 1 and "kos-uji" in client.sent[0]
+    assert "CekSinyal Bersama" in by_name["Google Sheets"]
+    assert not any("telegram" in c.name.lower() or "bot" in c.name.lower() for c in checks)
 
 
 def test_selftest_kos_unset_fails(cfg):
@@ -265,7 +247,7 @@ def test_selftest_kos_unset_fails(cfg):
 def test_selftest_optional_parts_skipped_not_failed(cfg):
     checks = run_checks(cfg, FakeAdb({"HP1": ("device", LTE_TEXT)}))
     s = status(checks)
-    assert s["Google Sheets"] == "LEWATI" and s["bot Telegram"] == "LEWATI"
+    assert s["Google Sheets"] == "LEWATI"
     assert s["tethering HP1"] == "PERINGATAN"
     assert selftest.exit_code(checks) == 0
 
@@ -303,22 +285,18 @@ def test_selftest_tethering_ip_missing(cfg):
     assert check.status == "GAGAL" and "tidak ada di laptop" in check.detail
 
 
-def test_selftest_sheets_and_bot_failures(cfg, tmp_path):
+def test_selftest_sheets_failures(cfg, tmp_path):
     cfg.sheets.spreadsheet_id = "ABC"  # kredensial belum ada -> setengah dikonfigurasi
-    cfg.telegram.token = "1:x"         # chat id belum ada
     s = status(run_checks(cfg, FakeAdb({"HP1": ("device", LTE_TEXT)})))
-    assert s["Google Sheets"] == "GAGAL" and s["bot Telegram"] == "GAGAL"
+    assert s["Google Sheets"] == "GAGAL"
 
     cred = tmp_path / "sa.json"
     cred.write_text("{}", encoding="utf-8")
     cfg.sheets.credentials_file = cred
-    cfg.telegram.chat_id = "5"
     checks = run_checks(cfg, FakeAdb({"HP1": ("device", LTE_TEXT)}),
-                        backend_factory=lambda c: FakeBackend(PermissionError("403 spreadsheet belum dibagikan")),
-                        client=FakeClient(TelegramError("getMe ditolak Telegram: 401 Unauthorized")))
+                        backend_factory=lambda c: FakeBackend(PermissionError("403 spreadsheet belum dibagikan")))
     by_name = {c.name: c for c in checks}
     assert by_name["Google Sheets"].status == "GAGAL" and "403" in by_name["Google Sheets"].detail
-    assert by_name["bot Telegram"].status == "GAGAL" and "401" in by_name["bot Telegram"].detail
 
 
 def test_selftest_unexpected_error_in_one_check_keeps_others(cfg):
@@ -328,16 +306,28 @@ def test_selftest_unexpected_error_in_one_check_keeps_others(cfg):
     cfg.devices[0].source_ip = IP
     checks = run_checks(cfg, FakeAdb({"HP1": ("device", LTE_TEXT)}), local_ips=boom)
     s = status(checks)
-    assert s["tethering"] == "GAGAL" and s["HP HP1"] == "OK" and "bot Telegram" in s
+    assert s["tethering"] == "GAGAL" and s["HP HP1"] == "OK" and "Google Sheets" in s
 
 
 def test_cli_selftest(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    for key in ("CEKSINYAL_CONFIG", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "GOOGLE_CREDENTIALS_FILE",
-                "GOOGLE_SPREADSHEET_ID"):
+    for key in ("CEKSINYAL_CONFIG", "GOOGLE_CREDENTIALS_FILE", "GOOGLE_SPREADSHEET_ID"):
         monkeypatch.delenv(key, raising=False)
     (tmp_path / "config.yaml").write_text("adb_path: /tidak/ada/adb\ndatabase: s.db\n", encoding="utf-8")
     assert main(["selftest"]) == 1
     out = capsys.readouterr().out
     assert "kos" in out and "GAGAL" in out and "belum diisi" in out and "LEWATI" in out
     assert "pemeriksaan GAGAL" in out
+    assert "telegram" not in out.lower() and "bot" not in out.lower()
+
+
+def test_cli_no_bot_commands(capsys):
+    with pytest.raises(SystemExit):
+        main(["summary"])
+    with pytest.raises(SystemExit):
+        main(["selftest", "--send-test"])
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "summary" not in out and "bot" not in out.lower() and "telegram" not in out.lower()

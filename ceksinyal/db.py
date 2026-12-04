@@ -96,7 +96,9 @@ ADDED_COLUMNS = (
 EVENT_SIGNAL_LOST = "signal_lost"
 EVENT_DIAGNOSIS_CHANGED = "diagnosis_changed"
 EVENT_COLLECTOR_ERROR = "collector_error"
-EVENT_DAILY_SUMMARY = "daily_summary"  # penanda ringkasan harian sudah dikirim (detail = tanggal lokal)
+# Tipe lama dari fitur ringkasan harian yang sudah dihapus: baris ini mungkin masih ada di DB lama; tidak dikirim ke Sheets
+# dan tidak ditampilkan di dashboard/laporan.
+EVENT_DAILY_SUMMARY = "daily_summary"
 
 
 def utc_now() -> datetime:

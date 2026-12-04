@@ -4,7 +4,8 @@ Pemantau sinyal seluler untuk tugas besar ET4132 Kapita Selekta Teknik Telekomun
 
 HP Android disambungkan ke laptop lewat USB. Laptop membaca kualitas sinyal lewat ADB tiap 10 detik, menguji kecepatan
 internet lewat USB tethering, menyimpan semuanya ke SQLite, mendiagnosis penyebab sinyal buruk tiap 10 menit, lalu
-mengirim hasilnya ke spreadsheet bersama (Google Sheets) dan bot Telegram. Dari data itu bisa dibuat laporan bukti per kos.
+mengirim hasilnya ke spreadsheet bersama (Google Sheets) yang dibaca dashboard web. Dari data itu bisa dibuat laporan
+bukti per kos.
 
 Alat ini **tidak memperkuat sinyal**. Nilainya ada di diagnosis, perbandingan operator, perbandingan antar-kos, dan bukti
 tertulis.
@@ -14,9 +15,11 @@ HP Android ──USB (ADB)──> collector ──> SQLite <── speedtest (le
                                           │
                                    diagnosis (tiap 10 menit)
                                           │
-                     ┌────────────────────┼──────────────────┐
-                 uploader            bot Telegram          report
-              (Google Sheets)     (alert + ringkasan)   (laporan bukti)
+                     ┌────────────────────┴──────────────────┐
+                 uploader                                  report
+              (Google Sheets)                          (laporan bukti)
+                     │
+              dashboard web (Streamlit)
 ```
 
 Batasan: hanya HP Android (iPhone tidak bisa dibaca lewat ADB); satu laptop membaca 1–2 HP; jalan di Windows, macOS,
@@ -64,12 +67,11 @@ Kalau `kos` belum diisi, `collect` dan `run` menampilkan peringatan besar dan `s
 tidak bisa dibandingkan. HP dual-SIM: tambahkan `phone_id: 0` atau `1` untuk memilih slot SIM, atau tulis HP yang sama
 dua kali untuk membaca kedua SIM sekaligus (lihat "HP dual-SIM: dua operator dari satu HP").
 
-### 4. (Opsional) uji kecepatan, Sheets, dan bot
+### 4. (Opsional) uji kecepatan dan Sheets
 
 - **Uji kecepatan**: nyalakan USB tethering di HP (Wi-Fi HP mati), jalankan `python -m ceksinyal interfaces`, salin IP
   interface tethering ke `source_ip`. Rinciannya di bagian "Uji kecepatan". Uji ini memakai kuota data HP.
 - **Google Sheets**: isi `GOOGLE_CREDENTIALS_FILE` di `.env` dan `sheets.spreadsheet_id` di config ("Dashboard Google Sheets").
-- **Bot Telegram**: isi `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` di `.env` ("Bot Telegram").
 
 Bagian yang tidak diisi otomatis dilewati; sisanya tetap jalan.
 
@@ -77,7 +79,7 @@ Bagian yang tidak diisi otomatis dilewati; sisanya tetap jalan.
 
 ```
 python -m ceksinyal selftest     # semua harus OK / LEWATI / PERINGATAN, tidak ada GAGAL
-python -m ceksinyal run          # collector + speedtest + diagnosis + uploader + bot
+python -m ceksinyal run          # collector + speedtest + diagnosis + uploader
 ```
 
 Biarkan `run` berjalan (idealnya beberapa jam, mencakup jam sibuk malam). Hentikan dengan **Ctrl+C**; program menunggu
@@ -122,7 +124,7 @@ devices:
 
 ```
 python -m ceksinyal diagnose                 # tabel diagnosis per jendela (sudah otomatis saat `run`)
-python -m ceksinyal summary                  # ringkasan hari ini
+python -m ceksinyal dashboard                # dashboard web di laptop ini
 python -m ceksinyal report --kos kos-garden-house-a   # laporan bukti (Markdown + HTML) di data/reports/
 ```
 
@@ -136,7 +138,6 @@ python -m ceksinyal report --kos kos-garden-house-a   # laporan bukti (Markdown 
 | diagnosis | dicek tiap menit; menulis jendela 10 menit yang baru selesai | selalu |
 | speedtest | dicek tiap 30 detik; ringan tiap 15 menit, penuh tiap 60 menit | ada `devices[].source_ip` dan `speedtest.enabled` |
 | uploader | tiap `sheets.interval_minutes` (5 menit) | spreadsheet ID + file kredensial ada |
-| bot | tiap 30 detik (alert) + ringkasan harian | token + chat ID ada di `.env` |
 
 - Saat mulai, `run` mencetak bagian mana yang aktif dan alasan untuk tiap bagian yang tidak aktif.
 - **Error di satu bagian tidak mematikan bagian lain**: error dicatat di log, bagian itu disiapkan ulang, dan dicoba
@@ -144,7 +145,7 @@ python -m ceksinyal report --kos kos-garden-house-a   # laporan bukti (Markdown 
 - **Ctrl+C** (atau SIGTERM di Linux) menghentikan semua bagian dengan rapi; bagian yang belum selesai dalam 10 detik
   (mis. uji penuh yang sedang berjalan) ditinggal.
 
-`python -m ceksinyal selftest [--send-test]` memeriksa, tanpa mengubah data:
+`python -m ceksinyal selftest` memeriksa, tanpa mengubah data:
 
 | Pemeriksaan | GAGAL kalau |
 |---|---|
@@ -154,7 +155,6 @@ python -m ceksinyal report --kos kos-garden-house-a   # laporan bukti (Markdown 
 | adb, HP | adb tidak ditemukan; HP di config tidak terhubung/unauthorized; parsing dumpsys gagal. Peringatan kalau HP menyembunyikan cell_id/EARFCN |
 | tethering | `source_ip` di config tidak ada di laptop (peringatan kalau belum diisi) |
 | Google Sheets | dikonfigurasi sebagian, kredensial tidak ada, atau spreadsheet tidak bisa dibuka (LEWATI kalau tidak dipakai) |
-| bot Telegram | token/chat ID kurang atau ditolak Telegram (LEWATI kalau tidak dipakai). `--send-test` mengirim satu pesan uji |
 
 Kode keluar 0 kalau tidak ada yang GAGAL.
 
@@ -162,8 +162,8 @@ Kode keluar 0 kalau tidak ada yang GAGAL.
 
 | Perintah | Fungsi |
 |---|---|
-| `python -m ceksinyal selftest [--send-test]` | Cek config, kos, database, ADB/HP, tethering, Sheets, dan bot sebelum merekam. |
-| `python -m ceksinyal run` | Semuanya sekaligus: collector, speedtest, diagnosis, uploader, bot. Hentikan dengan Ctrl+C. |
+| `python -m ceksinyal selftest` | Cek config, kos, database, ADB/HP, tethering, dan Sheets sebelum merekam. |
+| `python -m ceksinyal run` | Semuanya sekaligus: collector, speedtest, diagnosis, uploader. Hentikan dengan Ctrl+C. |
 | `python -m ceksinyal devices` | Daftar HP terhubung: serial, status ADB, model, operator (dari config dan dari HP). |
 | `python -m ceksinyal probe` | Baca sekali dari tiap HP, tampilkan hasil parsing, simpan output mentah ke `data/raw/probe_<serial>_<waktu>.txt`. |
 | `python -m ceksinyal probe --file <path>` | Parse file output dumpsys tanpa HP (untuk mengecek fixture). |
@@ -173,7 +173,6 @@ Kode keluar 0 kalau tidak ada yang GAGAL.
 | `python -m ceksinyal diagnose [--rerun] [--db <path>] [--kos <nama>]` | Diagnosis per jendela 10 menit untuk data yang belum didiagnosis; `--rerun` menghapus hasil lama dan menghitung ulang semuanya (setelah ambang diubah). |
 | `python -m ceksinyal report --kos <nama> [--db <path>] [--out <folder>] [--since <tgl>] [--until <tgl>]` | Laporan bukti satu kos: file Markdown dan HTML di `data/reports/`. |
 | `python -m ceksinyal upload` | Kirim sekarang semua baris yang belum ter-upload ke Google Sheets. |
-| `python -m ceksinyal summary [--send] [--hours <n>] [--db <path>]` | Tampilkan ringkasan hari ini (isi yang sama dengan ringkasan harian bot); `--send` mengirimnya ke Telegram. |
 | `python -m ceksinyal dashboard [--db <path>] [--mode sqlite\|sheets] [--no-public] [--port <n>]` | Dashboard web (Streamlit) di laptop ini. Butuh `pip install -r dashboard/requirements.txt`. |
 | `python -m ceksinyal fix-sinr [--db <path>] [--serial <serial>] [--dry-run]` | Koreksi SINR LTE lama yang tercatat 10x lipat (HP Android 10, lihat di bawah). Selalu coba `--dry-run` dulu. |
 | `python -m ceksinyal fix-band [--db <path>] [--dry-run]` | Koreksi band LTE lama yang tidak cocok dengan EARFCN (lihat "Identitas sel"). Selalu coba `--dry-run` dulu. |
@@ -205,7 +204,6 @@ Kode keluar `probe`: 0 = semua berhasil, 1 = HP/ADB bermasalah, 2 = ada yang par
 | `devices[].source_ip` | – | IP laptop di interface USB tethering HP ini. Wajib untuk uji kecepatan. |
 | `speedtest.*` | lihat "Uji kecepatan" | Jadwal dan target uji kecepatan. |
 | `sheets.*` | lihat "Dashboard Google Sheets" | Spreadsheet bersama dan cara upload. |
-| `telegram.*` | lihat "Bot Telegram" | Batas frekuensi alert dan jam ringkasan harian. |
 | `dashboard.*` | lihat "Dashboard web" | Sumber data, mode publik, alias kos, batas kategori Baik/Cukup/Buruk. |
 | `devices[].sinr_unit` | `auto` | Satuan rssnr LTE di dumpsys HP ini: `auto` (dari versi Android), `db`, atau `deci_db` (0,1 dB). Lihat "Satuan SINR LTE". |
 
@@ -327,7 +325,8 @@ Hal yang perlu diketahui:
   - `handover: tidak tersedia`: `cell_id` dan `earfcn` kosong.
 - **Event**: perubahan hasil (dibanding hasil konklusif terakhir; "Data kurang" tidak dihitung) dicatat sebagai
   `diagnosis_changed` (detail `Lama -> Baru; ...`), atau `signal_lost` kalau hasil barunya "Sinyal putus". Event dari
-  jendela yang sudah lebih dari 30 menit lalu langsung ditandai `notified=1` supaya bot tidak mengirim alert basi.
+  jendela yang sudah lebih dari 30 menit lalu langsung ditandai `notified=1` (kolom lama, dipertahankan supaya DB lama
+  tetap cocok). Event ini ditampilkan di dashboard web (menu "Kejadian") dan masuk laporan bukti.
 - **`--rerun`** menghapus semua baris `diagnoses` dan event `diagnosis_changed`/`signal_lost` (untuk `--kos` tertentu
   atau semua), lalu menghitung ulang. Event `collector_error` tidak dihapus. Baris diagnosis baru ber-`uploaded=0`,
   jadi akan dikirim lagi ke Google Sheets (baris lama di sheet tidak terhapus otomatis).
@@ -357,8 +356,8 @@ Cara kerja (store-and-forward):
   tidak ada data yang hilang. Jaminannya "minimal sekali": pada kasus langka (koneksi putus tepat setelah Sheets
   menerima), satu batch bisa muncul dua kali di sheet.
 - Tab dibuat otomatis berikut baris judulnya: `measurements`, `speedtests`, `diagnoses`, `events`.
-- `events` berisi kejadian `signal_lost`, `diagnosis_changed`, dan `collector_error` (dipakai dashboard web). Penanda
-  internal `daily_summary` tidak dikirim. DB lama otomatis mendapat kolom `events.uploaded`; kejadian lama ikut terkirim
+- `events` berisi kejadian `signal_lost`, `diagnosis_changed`, dan `collector_error` (dipakai dashboard web). Baris lama
+  bertipe `daily_summary` (dari bot yang sudah dihapus) tidak dikirim. DB lama otomatis mendapat kolom `events.uploaded`; kejadian lama ikut terkirim
   pada upload berikutnya.
 - `measurements` dikirim sebagai **rata-rata per menit per HP** supaya hemat kuota API: `ts_minute` (UTC), `kos`,
   `device_serial`, `operator`, `n_samples`, `n_no_service`, `n_parse_failed`, `rat` (terbanyak), `rsrp_avg`, `rsrp_min`,
@@ -367,34 +366,6 @@ Cara kerja (store-and-forward):
 - Waktu di sheet dalam UTC ISO 8601 (WIB = UTC+7).
 - `diagnose --rerun` membuat baris diagnosis baru (`uploaded=0`), jadi baris diagnosis lama di sheet perlu dihapus manual
   kalau tidak ingin ganda.
-
-## Bot Telegram
-
-Menyiapkan:
-
-1. Buat bot lewat **@BotFather** (`/newbot`) dan salin tokennya.
-2. Masukkan bot ke grup kelompok (atau chat langsung dengan bot), kirim satu pesan, lalu ambil *chat ID*-nya, misalnya
-   dengan membuka `https://api.telegram.org/bot<TOKEN>/getUpdates` di browser (`chat.id`; ID grup bernilai negatif).
-3. Isi `.env`: `TELEGRAM_BOT_TOKEN=...` dan `TELEGRAM_CHAT_ID=...`. Token hanya dibaca dari `.env`/lingkungan, tidak dari
-   `config.yaml`, dan tidak pernah ditulis ke log.
-4. Cek dengan `python -m ceksinyal summary --send`.
-
-Yang dikirim bot (saat `run` berjalan):
-
-| Pesan | Pemicu |
-|---|---|
-| ⚠️ Diagnosis berubah | Event `diagnosis_changed` ke hasil bermasalah (mis. Normal → Interferensi), berisi jendela, median RSRP/SINR, dan saran. Kembali ke Normal tidak di-alert. |
-| 🔴 Sinyal putus | Event `signal_lost` (≥ 50% sampel jendela tanpa layanan). |
-| ⚙️ Gangguan alat ukur | Event `collector_error` (HP terputus/unauthorized, adb hilang, parsing gagal). |
-| 📊 Ringkasan harian | Sekali sehari setelah `telegram.daily_summary_time` (bawaan 21:00 waktu lokal): per operator diagnosis dominan, persentase waktu RSRP < −100 dBm, jumlah kejadian putus; plus rekomendasi operator kalau ada dua. Periode: 00:00 sampai saat dikirim. |
-
-- **Batas frekuensi**: maksimal satu alert *yang sama* per operator per `alert_cooldown_minutes` (15 menit). "Sama" =
-  jenis event yang sama (dan untuk perubahan diagnosis, hasil baru yang sama). Alert yang tertahan tidak dikirim
-  belakangan; event-nya tetap ada di tabel `events` dan masuk laporan. Batas ini diingat selama program berjalan.
-- **Internet mati**: pengiriman gagal → event tetap `notified=0` dan dicoba lagi di putaran berikut; event yang sudah
-  lebih dari 2 jam tidak dikirim lagi. Ringkasan harian dicoba ulang sampai berhasil pada hari itu, dan ditandai di
-  tabel `events` (tipe `daily_summary`) supaya tidak terkirim dua kali walau program di-restart.
-- Diagnosis yang dihitung dari data lama (`diagnose --rerun`, atau jendela berumur > 30 menit) tidak memicu alert.
 
 ## Dashboard web
 
@@ -551,7 +522,6 @@ tanggal lokal `YYYY-MM-DD`. Waktu di laporan memakai `timezone_offset_hours`.
 | Semua diagnosis "Data kurang" | Sampel per jendela < 20: collector baru jalan, sering terputus, atau interval terlalu besar. |
 | Speedtest selalu `ok=0` "IP sumber ... tidak ada" | USB tethering mati atau IP berubah setelah HP dicabut: `interfaces`, perbarui `source_ip`. |
 | Upload gagal 403/404 | Spreadsheet belum di-*share* ke email service account, atau `spreadsheet_id` salah. |
-| Bot diam | `selftest --send-test`; pastikan bot sudah dimasukkan ke grup dan `TELEGRAM_CHAT_ID` benar (ID grup negatif). |
 | `dashboard`: "DLL load failed ... Application Control policy" (Windows) | Kebijakan Smart App Control memblokir DLL pandas/pyarrow versi terbaru. Pasang versi yang lebih lama, mis. `pip install "pandas==2.2.3" "pyarrow==18.1.0"`. |
 | Dashboard: "Gagal memuat data dari sumber" | Mode sheets: spreadsheet belum di-share ke service account baca, `spreadsheet_id` salah, atau secrets belum lengkap. |
 | Kos tertulis `belum-diatur` di data | Isi `kos` di config. Data lama tetap berlabel lama (bisa diubah manual dengan SQL `UPDATE ... SET kos = ...` di salinan DB). |
@@ -559,8 +529,6 @@ tanggal lokal `YYYY-MM-DD`. Waktu di laporan memakai `timezone_offset_hours`.
 ## TODO
 
 - HP dual-SIM yang dibaca dua slot: hanya SIM data yang bisa diuji kecepatannya (keterbatasan tethering, bukan perangkat lunak).
-- Batas frekuensi alert bot disimpan di memori; setelah `run` di-restart, alert yang sama bisa terkirim lagi lebih cepat
-  dari 15 menit.
 - Infinix Android 14 dual-SIM: SIM 2 (Tri) menunjukkan `rssnr=0` di `mSignalStrength` dan di semua CellInfo.
   Kemungkinan itu nilai kosong, bukan 0 dB sungguhan. Perlu dicek kalau SIM 2 ikut dipantau.
 - Xiaomi Android 10 (Redmi 9C): `pci` dan `cell_id` kosong di semua sampel, dan `earfcn`/`band` hanya terisi

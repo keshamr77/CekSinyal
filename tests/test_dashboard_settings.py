@@ -22,7 +22,7 @@ SERVICE_ACCOUNT = {"type": "service_account", "client_email": "baca@contoh.iam.g
 @pytest.fixture
 def clean(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    for key in ("CEKSINYAL_CONFIG", "GOOGLE_CREDENTIALS_FILE", "GOOGLE_SPREADSHEET_ID", "TELEGRAM_BOT_TOKEN"):
+    for key in ("CEKSINYAL_CONFIG", "GOOGLE_CREDENTIALS_FILE", "GOOGLE_SPREADSHEET_ID"):
         monkeypatch.delenv(key, raising=False)
     return tmp_path
 

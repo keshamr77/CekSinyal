@@ -1,4 +1,4 @@
-"""`python -m ceksinyal run`: collector, speedtest, diagnosis, uploader, dan bot dalam satu proses.
+"""`python -m ceksinyal run`: collector, speedtest, diagnosis, dan uploader dalam satu proses.
 
 Tiap bagian berjalan di thread sendiri dengan koneksi SQLite sendiri (mode WAL), jadi uji kecepatan
 yang lama tidak menunda pembacaan sinyal, dan error di satu bagian tidak mematikan bagian lain:
@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import db
-from .bot.telegram import Notifier, make_client
 from .collector.adb import Adb
 from .collector.service import Collector
 from .config import Config
@@ -137,21 +136,6 @@ def build_parts(config: Config, adb: Adb, stop: threading.Event) -> tuple[list[P
         parts.append(Part("uploader", config.sheets.interval_minutes * 60,
                           lambda conn: make_uploader(config, conn).upload_pending))
 
-    client = make_client(config)
-    if client is None:
-        why = "telegram.enabled: false di config" if not config.telegram.enabled else \
-            "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diisi di .env"
-        inactive.append(f"bot Telegram: {why}")
-    else:
-        def bot(conn: sqlite3.Connection) -> Job:
-            notifier = Notifier(config, conn, client)
-
-            def job() -> None:
-                notifier.process_events()
-                notifier.maybe_daily_summary()
-            return job
-
-        parts.append(Part("bot", 30.0, bot))
     return parts, inactive
 
 

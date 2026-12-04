@@ -54,6 +54,41 @@ def test_dotenv_loaded_without_overriding(tmp_path, monkeypatch):
     monkeypatch.delenv("CEKSINYAL_T1")
 
 
+LEGACY_TELEGRAM = """kos: kos-lama
+telegram:
+  enabled: true
+  alert_cooldown_minutes: 15
+  daily_summary_time: "21:00"
+"""
+
+
+def test_legacy_telegram_section_only_warns(tmp_path, monkeypatch, caplog):
+    """Bot Telegram sudah dihapus: config.yaml/.env lama yang masih punya bagiannya tetap bisa dipakai."""
+    (tmp_path / "c.yaml").write_text(LEGACY_TELEGRAM, encoding="utf-8")
+    (tmp_path / ".env").write_text("TELEGRAM_BOT_TOKEN=1:abc\nTELEGRAM_CHAT_ID=-5\n", encoding="utf-8")
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):  # .env diisi ke os.environ; pulihkan setelah tes
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+    with caplog.at_level("WARNING", logger="ceksinyal.config"):
+        cfg = load_config(tmp_path / "c.yaml")
+    assert cfg.kos == "kos-lama" and not hasattr(cfg, "telegram")
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    assert "telegram" in warnings[0] and "diabaikan" in warnings[0]
+    assert "TELEGRAM_BOT_TOKEN di .env" in warnings[0] and "1:abc" not in warnings[0]  # token tidak bocor ke log
+
+
+def test_no_legacy_warning_without_telegram(tmp_path, monkeypatch, caplog):
+    (tmp_path / "c.yaml").write_text("kos: x\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("TELEGRAM_BOT_TOKEN=\nTELEGRAM_CHAT_ID=\n", encoding="utf-8")  # .env lama, kosong
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):  # .env diisi ke os.environ; pulihkan setelah tes
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+    with caplog.at_level("WARNING", logger="ceksinyal.config"):
+        load_config(tmp_path / "c.yaml")
+    assert not [r for r in caplog.records if "telegram" in r.getMessage().lower()]
+
+
 def test_db_schema_and_inserts(tmp_path):
     conn = db.connect(tmp_path / "sub" / "x.db")
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

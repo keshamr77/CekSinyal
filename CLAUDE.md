@@ -1,7 +1,7 @@
 # CekSinyal — konteks proyek untuk Claude Code
 
 ## Apa ini
-CekSinyal adalah sistem pemantau sinyal seluler untuk tugas besar ET4132 Kapita Selekta Teknik Telekomunikasi (ITB, Kelompok 2). HP Android disambungkan ke laptop lewat USB. Script di laptop membaca kualitas sinyal lewat ADB, menguji kecepatan internet lewat USB tethering, menyimpan semua data ke SQLite, mendiagnosis penyebab sinyal buruk, lalu mengirim hasilnya ke dashboard bersama dan bot Telegram.
+CekSinyal adalah sistem pemantau sinyal seluler untuk tugas besar ET4132 Kapita Selekta Teknik Telekomunikasi (ITB, Kelompok 2). HP Android disambungkan ke laptop lewat USB. Script di laptop membaca kualitas sinyal lewat ADB, menguji kecepatan internet lewat USB tethering, menyimpan semua data ke SQLite, mendiagnosis penyebab sinyal buruk, lalu mengirim hasilnya ke dashboard bersama.
 
 Alat ini TIDAK memperkuat sinyal. Nilainya ada di diagnosis, perbandingan operator, perbandingan antar-kos, dan bukti tertulis.
 
@@ -10,7 +10,7 @@ Alat ini TIDAK memperkuat sinyal. Nilainya ada di diagnosis, perbandingan operat
 - Hanya HP Android (iPhone tidak bisa dibaca lewat ADB).
 - Satu laptop bisa terhubung ke 1–2 HP. Setiap HP diidentifikasi dengan serial ADB dan dipetakan ke nama operator di config.
 - Kalau `kos` masih "belum-diatur", `collect`/`run`/`selftest` harus memberi peringatan jelas.
-- Rahasia (token Telegram, kredensial Google) hanya di `.env` / file kredensial lokal. JANGAN pernah di-commit. Commit `.env.example` dan `config.example.yaml` saja.
+- Rahasia (kredensial Google) hanya di `.env` / file kredensial lokal. JANGAN pernah di-commit. Commit `.env.example` dan `config.example.yaml` saja.
 - Data (`*.db`, folder `data/`) tidak di-commit.
 - Dependensi seminimal mungkin. Lebih baik `requests` daripada SDK besar.
 - Nama field di output `dumpsys` berbeda antar-versi Android dan merek HP. Parser harus toleran: ambil dengan regex, nilai yang tidak ada jadi `None`, nilai tidak valid (misalnya `2147483647` = unavailable) jadi `None`.
@@ -21,10 +21,10 @@ HP Android ──USB (ADB)──> collector ──> SQLite <── speedtest (le
                                           │
                                    diagnosis (tiap 10 menit)
                                           │
-                     ┌────────────────────┼──────────────────┐
-                 uploader            bot Telegram        report
-           (Google Sheets, store-    (alert + ringkasan   (laporan bukti
-            and-forward)              harian)              per kos)
+                     ┌────────────────────┴──────────────────┐
+                 uploader                                  report
+           (Google Sheets, store-                     (laporan bukti
+            and-forward)                                   per kos)
                      │
               dashboard web (Streamlit; membaca Sheets, atau SQLite untuk demo)
 ```
@@ -50,7 +50,6 @@ ceksinyal/
 │   ├── speedtest/         # light.py (ping TCP + unduhan kecil), full.py (speedtest-cli --source), runner.py (jadwal)
 │   ├── diagnosis/         # rules.py (pohon keputusan), engine.py (jendela 10 menit, event, rekomendasi)
 │   ├── uploader/          # sheets.py, kirim baris yang uploaded=0
-│   ├── bot/               # telegram.py (sendMessage via requests, alert, ringkasan harian)
 │   ├── report/            # data.py (statistik), render.py (Markdown/HTML + SVG)
 │   └── dashboard/         # data.py (lapisan data, pandas saja), settings.py, charts.py (Altair), app.py (halaman Streamlit)
 ├── dashboard/             # streamlit_app.py (titik masuk lokal + Streamlit Cloud), requirements.txt (dependensi opsional)
@@ -65,7 +64,7 @@ ceksinyal/
 - Kolom baru ditambahkan ke DB lama lewat `db.migrate()` (ALTER TABLE ADD COLUMN, cek PRAGMA table_info); data lama tidak dihapus.
 - `speedtests`: id, ts, kos, operator, method (light/full), source_ip, ping_ms, download_mbps, upload_mbps, ok (0/1), error, uploaded
 - `diagnoses`: id, ts, kos, operator, window_start, window_end, n_samples, median_rsrp, median_sinr, median_download, cell_changes, result, advice, detail (catatan aturan, mis. "handover: tidak tersedia"), uploaded
-- `events`: id, ts, kos, operator, type (signal_lost/diagnosis_changed/collector_error/daily_summary), detail, notified (0/1). `diagnosis_changed`/`signal_lost` ber-detail `Lama -> Baru; ...` dan ber-ts akhir jendela; `daily_summary` hanya penanda ringkasan sudah terkirim (detail = tanggal lokal)
+- `events`: id, ts, kos, operator, type (signal_lost/diagnosis_changed/collector_error; `daily_summary` hanya di DB lama), detail, notified (0/1; kolom lama yang tetap diisi, jangan dihapus/dimigrasi). `diagnosis_changed`/`signal_lost` ber-detail `Lama -> Baru; ...` dan ber-ts akhir jendela; baris lama `daily_summary` (dari bot yang sudah dihapus) disaring dari Sheets, dashboard, dan laporan
 
 ## Pengumpulan data
 - Perintah utama: `adb -s <serial> shell dumpsys telephony.registry`. Ambil dari bagian `mSignalStrength` (CellSignalStrengthLte: rsrp, rsrq, rssnr/sinr, rssi) dan identitas sel (CellIdentityLte: mCi, mPci, mEarfcn, mBands). Dukung juga NR (5G) kalau ada.
@@ -83,7 +82,7 @@ ceksinyal/
 
 ## Aturan diagnosis (ambang di config, bisa dikalibrasi)
 Dihitung per operator untuk jendela 10 menit terakhir. Periksa berurutan, berhenti di "ya" pertama:
-1. Sinyal hilang (≥ 50% sampel rat=NONE) → **Sinyal putus**: catat kejadian, kirim alert, masuk laporan bukti
+1. Sinyal hilang (≥ 50% sampel rat=NONE) → **Sinyal putus**: catat kejadian (tampil di dashboard), masuk laporan bukti
 2. Median RSRP < −110 dBm → **Cakupan lemah**: pindah titik, operator lain, atau ajukan BTS
 3. Median SINR < 0 dB → **Interferensi**: coba operator atau band lain
 4. Median kecepatan unduh < 50% median harian operator itu (butuh ≥ 6 data kecepatan; kalau kurang, lewati) → **Sel padat**: operator lain atau geser jam
@@ -106,30 +105,23 @@ Kalau dua operator ada di kos yang sama, buat juga rekomendasi: operator dengan 
 - Dependensi dashboard opsional (`dashboard/requirements.txt`); modul inti tidak boleh mengimpor pandas/streamlit. Tes dashboard memakai `pytest.importorskip`.
 - Semua label bahasa Indonesia, waktu tampil WIB, kategori selalu ikon + teks (bukan warna saja), harus nyaman di layar HP.
 
-## Bot Telegram
-- Pakai HTTP API langsung (`requests` ke sendMessage). Token dan chat ID dari `.env`.
-- Alert saat diagnosis berubah dari Normal ke bermasalah, saat sinyal putus, dan saat collector error. Maksimal satu alert yang sama per operator per 15 menit.
-- Ringkasan harian: diagnosis dominan per operator, persentase waktu RSRP < −100 dBm, jumlah kejadian putus. Dikirim sekali sehari setelah `telegram.daily_summary_time` (waktu lokal, bawaan 21:00).
-- Alert yang tertahan batas 15 menit ditandai notified=1 (tidak menumpuk); kegagalan kirim membiarkan notified=0 untuk dicoba lagi; event berumur > 2 jam tidak dikirim. Perubahan kembali ke Normal tidak di-alert. Token tidak boleh muncul di log/pesan error.
-- `python -m ceksinyal summary [--send]` menampilkan/mengirim ringkasan sekarang.
-
 ## CLI (target)
 - `python -m ceksinyal devices` — daftar HP terhubung, serial, operator
 - `python -m ceksinyal probe` — baca sekali dari tiap HP, tampilkan hasil parsing, dan simpan output mentah ke `data/raw/` (untuk cek cepat apakah parser cocok dengan HP itu)
 - `python -m ceksinyal interfaces` — daftar interface jaringan dan IP (untuk config tethering)
 - `python -m ceksinyal collect` — collector saja
-- `python -m ceksinyal run` — semuanya: collector, speedtest, diagnosis, uploader, bot. Tiap bagian di thread sendiri dengan koneksi SQLite sendiri; error satu bagian dicatat lalu dicoba lagi tanpa mematikan bagian lain; Ctrl+C/SIGTERM berhenti rapi. Bagian opsional (speedtest tanpa `source_ip`, Sheets/bot tanpa kredensial) dilewati dengan peringatan.
+- `python -m ceksinyal run` — semuanya: collector, speedtest, diagnosis, uploader. Tiap bagian di thread sendiri dengan koneksi SQLite sendiri; error satu bagian dicatat lalu dicoba lagi tanpa mematikan bagian lain; Ctrl+C/SIGTERM berhenti rapi. Bagian opsional (speedtest tanpa `source_ip`, Sheets tanpa kredensial) dilewati dengan peringatan.
 - `python -m ceksinyal diagnose [--rerun] [--db <path>] [--kos <nama>]`
 - `python -m ceksinyal report --kos <nama> [--db <path>] [--out <folder>] [--since <tgl>] [--until <tgl>]` — laporan bukti (Markdown + HTML satu file dengan grafik SVG inline, tanpa pustaka grafik) di `data/reports/`; wajib memuat catatan keterbatasan data per HP
-- `python -m ceksinyal selftest [--send-test]` — cek config, kos sudah diisi, database, ADB/HP (termasuk parsing), IP tethering, koneksi Sheets, bot. GAGAL = kode keluar 1; bagian opsional yang tidak dikonfigurasi = LEWATI
-- `python -m ceksinyal upload` / `summary [--send]` / `speedtest [--full]` — menjalankan satu bagian sekali (untuk uji manual)
+- `python -m ceksinyal selftest` — cek config, kos sudah diisi, database, ADB/HP (termasuk parsing), IP tethering, koneksi Sheets. GAGAL = kode keluar 1; bagian opsional yang tidak dikonfigurasi = LEWATI
+- `python -m ceksinyal upload` / `speedtest [--full]` — menjalankan satu bagian sekali (untuk uji manual)
 - `python -m ceksinyal dashboard [--db <path>] [--mode sqlite|sheets] [--no-public] [--port <n>]` — dashboard web lokal (menjalankan streamlit)
 - `python -m ceksinyal fix-sinr [--db <path>] [--serial <serial>] [--dry-run]` — koreksi SINR lama 10x lipat (Android 10)
 - `python -m ceksinyal fix-band [--db <path>] [--dry-run]` — koreksi band LTE lama yang tidak cocok dengan EARFCN
 
 ## Cara kerja yang diharapkan dari Claude Code
 - Kerjakan satu fitur per sesi. Rencanakan dulu, lalu tulis kode, lalu tes. Catat keputusan desain dan hal yang perlu uji manual di `PROGRESS.md`.
-- Bagian yang butuh layanan luar (ADB, Sheets, Telegram, jaringan) menerima dependensinya lewat parameter supaya bisa dites dengan objek palsu; tes tidak boleh menyentuh jaringan atau kredensial asli.
+- Bagian yang butuh layanan luar (ADB, Sheets, jaringan) menerima dependensinya lewat parameter supaya bisa dites dengan objek palsu; tes tidak boleh menyentuh jaringan atau kredensial asli.
 - Setiap fitur punya unit test (`pytest`). Parser dites dengan fixture output dumpsys ASLI di `tests/fixtures/`. Diagnosis dites dengan data sintetis untuk setiap cabang aturan.
 - Fixture asli dari HP anggota belum ada. Untuk sementara buat fixture SINTETIS berdasarkan format umum `dumpsys telephony.registry` (Android 9–14, LTE, NR, tanpa layanan, nilai unavailable 2147483647), beri nama `synthetic_*.txt`, dan tulis parser yang toleran. Saat fixture asli (`real_*.txt`) ditambahkan nanti, parser harus lolos untuk semuanya.
 - Kalau parsing gagal atau RSRP tidak ditemukan padahal HP terhubung, collector menyimpan output mentah ke `data/raw/<serial>_<waktu>.txt` (maksimal satu file per HP per jam) dan mencatat event. File ini dipakai untuk memperbaiki parser.
