@@ -1,4 +1,4 @@
-"""`python -m ceksinyal selftest`: cek config, kos, database, ADB/HP, tethering, Sheets, dan bot."""
+"""`python -m ceksinyal selftest`: cek config, kos, database, ADB/HP, tethering, dan Sheets."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import db, netif
-from .bot.telegram import TelegramClient, TelegramError, make_client
 from .collector.adb import Adb, AdbError
 from .collector.parser import parse_registry
 from .collector.service import SDK_PROP, lte_sinr_unit, parse_sdk
@@ -157,39 +156,19 @@ def _check_sheets(cfg: Config, backend_factory: Callable[[Config], GspreadBacken
     return Check("Google Sheets", OK, f"spreadsheet \"{title}\" bisa dibuka")
 
 
-def _check_telegram(cfg: Config, client: TelegramClient | None, send_test: bool) -> Check:
-    t = cfg.telegram
-    if not t.enabled or (not t.token and not t.chat_id):
-        return Check("bot Telegram", SKIP, "belum dikonfigurasi (isi TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID di .env)")
-    if client is None:
-        missing = "TELEGRAM_BOT_TOKEN" if not t.token else "TELEGRAM_CHAT_ID"
-        return Check("bot Telegram", FAIL, f"{missing} belum diisi di .env")
-    try:
-        username = client.get_me()
-        if send_test:
-            client.send(f"✅ CekSinyal selftest dari kos {cfg.kos}: bot terhubung.")
-    except TelegramError as exc:
-        return Check("bot Telegram", FAIL, str(exc))
-    suffix = "; pesan uji terkirim" if send_test else " (pakai --send-test untuk mengirim pesan uji)"
-    return Check("bot Telegram", OK, f"@{username}{suffix}")
-
-
 def run_checks(
-    cfg: Config, adb: Adb, send_test: bool = False,
+    cfg: Config, adb: Adb,
     local_ips: Callable[[], set[str]] = netif.local_ipv4,
     backend_factory: Callable[[Config], GspreadBackend] | None = None,
-    client: TelegramClient | None = None,
 ) -> list[Check]:
     """Semua pemeriksaan. Satu pemeriksaan yang error tidak menghentikan yang lain."""
     backend_factory = backend_factory or (lambda c: GspreadBackend(c.sheets.spreadsheet_id, c.sheets.credentials_file))
-    client = client or make_client(cfg)
     steps: list[tuple[str, Callable[[], list[Check] | Check]]] = [
         ("config", lambda: _check_config(cfg)),
         ("database", lambda: _check_database(cfg)),
         ("adb", lambda: _check_devices(cfg, adb)),
         ("speedtest", lambda: _check_tethering(cfg, local_ips)),
         ("Google Sheets", lambda: _check_sheets(cfg, backend_factory)),
-        ("bot Telegram", lambda: _check_telegram(cfg, client, send_test)),
     ]
     checks: list[Check] = []
     for name, step in steps:

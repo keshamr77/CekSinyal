@@ -19,7 +19,8 @@ from .rules import INSUFFICIENT, LOST, NORMAL, PROBLEMS, SEVERITY, Sample, Thres
 
 log = logging.getLogger(__name__)
 
-# Event dari jendela yang lebih tua dari ini langsung ditandai notified=1 (tidak di-alert bot).
+# Event dari jendela yang lebih tua dari ini langsung ditandai notified=1. Kolom notified tetap diisi seperti
+# dulu (pengirim notifikasi yang membacanya sudah dihapus) supaya skema dan data lama tidak berubah.
 NOTIFY_MAX_AGE = timedelta(minutes=30)
 DAY = timedelta(hours=24)
 

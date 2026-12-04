@@ -82,6 +82,8 @@ def test_all_pages_render_without_exception(run_app, db_path):
     assert "IP sumber (IP) tidak ada di laptop" in text
     for secret in ("Garden House", "Kos Melati", SERIAL_A, SERIAL_B, SERIAL_C, "budi", "192.168.", "10.0.0.5"):
         assert secret not in text, secret
+    # DB sintetis punya baris lama daily_summary (bot yang sudah dihapus): app tetap terbuka dan baris itu tidak tampil
+    assert "daily_summary" not in text and "2026-11-14" not in text
 
 
 def test_each_tab_has_content(run_app, db_path):

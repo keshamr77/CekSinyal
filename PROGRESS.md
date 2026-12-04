@@ -24,8 +24,50 @@ Branch kerja: `pengembangan-m1-m7` (dibuat dari `main`; gabungkan dengan `git ch
 | M3 | `interfaces` + speedtest ringan/penuh | selesai (perlu uji manual dengan tethering) |
 | M4 | `report --kos` (Markdown + HTML) | selesai |
 | M5 | Uploader Google Sheets (store-and-forward) | selesai (perlu uji manual dengan spreadsheet asli) |
-| M6 | Bot Telegram (alert + ringkasan harian) | selesai (perlu uji manual dengan bot asli) |
+| M6 | Bot Telegram (alert + ringkasan harian) | **dihapus dari cakupan** (2026-12-04, lihat bagian di bawah) |
 | M7 | `run`, `selftest`, README lengkap | selesai (perlu uji manual dengan perangkat asli) |
+
+## Bot Telegram dihapus (2026-12-04)
+
+Alasan: keputusan tim di laporan Progress Prototyping Tahap IV (4 Des 2026). Pengguna membaca dashboard web (Beranda
+level 1–5), dan alat yang berhenti sudah ditandai di dashboard ("Alat ukur diam"), jadi alert/ringkasan Telegram tidak
+lagi dibutuhkan. Catatan M6 di bawah dibiarkan sebagai riwayat.
+
+Yang dihapus: paket `ceksinyal/bot/` dan `tests/test_bot.py`; bagian bot di `run` (juga dari daftar bagian tidak aktif);
+cek "bot Telegram" dan `--send-test` di `selftest`; perintah `summary`; `TelegramConfig`, `ENV_TELEGRAM_*`, dan validasi
+`daily_summary_time` di `config.py`; bagian telegram di `config.example.yaml` dan `.env.example`
+(`.streamlit/secrets.toml.example` tidak punya bagian telegram); teks bot di README, CLAUDE.md, bantuan CLI, docstring.
+Dependensi: tidak ada yang dihapus (`requests` tetap dipakai speedtest; bot tidak punya dependensi khusus).
+
+Keputusan desain (kompatibilitas):
+- **Config lama**: loader tidak pernah memeriksa bagian tingkat atas yang tidak dikenal (hanya kunci tak dikenal di
+  dalam bagian yang dikenal), jadi `telegram:` sebenarnya akan diabaikan diam-diam. Supaya anggota tahu bagian itu boleh
+  dihapus, `config._warn_legacy` mencetak **satu** baris peringatan kalau config.yaml punya `telegram:` dan/atau `.env`
+  masih berisi `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` yang tidak kosong. Nilai token tidak pernah ikut dicetak.
+  `.env` lama dengan variabel kosong (salinan `.env.example` lama) tidak memicu peringatan. Bukan error.
+- **Database**: tabel `events` dan kolom `events.notified` tidak diubah dan tidak dimigrasi. Diagnosis tetap menulis
+  `signal_lost`/`diagnosis_changed` dengan `notified` seperti dulu (0, atau 1 untuk jendela > 30 menit), supaya data
+  dan perilaku identik dengan DB lama; collector tetap menulis `collector_error`.
+- **Baris lama `daily_summary`**: konstanta `db.EVENT_DAILY_SUMMARY` dipertahankan (dipakai penyaring). Uploader sudah
+  hanya mengirim tiga tipe event, dashboard hanya memuat tipe di `EVENT_LABELS`, laporan memilih tipe secara eksplisit,
+  jadi baris lama tidak dikirim/ditampilkan dan tidak membuat error. Tidak perlu kode baru.
+- Perilaku collector, speedtest, diagnosis, uploader, report, dan dashboard tidak berubah.
+
+Verifikasi (2026-12-04, laptop Windows ini):
+- `pytest`: 408 lulus. `tests/test_bot.py` dihapus; `test_run_selftest.py` diperbarui (bagian `run` tanpa bot, selftest
+  tanpa cek bot, `summary`/`--send-test` ditolak argparse, `--help` tanpa bot/summary); `test_config_db.py` mendapat dua
+  tes kompatibilitas (config + .env lama → tepat satu peringatan tanpa token; .env kosong → tanpa peringatan);
+  `test_dashboard_app.py` memastikan baris `daily_summary` di DB sintetis tidak tampil.
+- `grep -ri telegram` di kode, tes, README, CLAUDE.md, dan file contoh: hanya peringatan kompatibilitas di
+  `config.py` dan tes kompatibilitasnya / tes yang memastikan teks bot tidak muncul.
+- `python -m ceksinyal --help`: tanpa `summary` dan tanpa bot. `selftest` (config + DB sementara, adb asli, tanpa HP):
+  tidak ada baris bot; satu GAGAL yang memang diharapkan ("HP tidak terhubung"). Uji asap `run` (config + DB sementara,
+  tanpa HP, berhenti setelah 6 detik): aktif collector + diagnosis, dua bagian tidak aktif (speedtest, uploader Sheets)
+  beserta alasannya, berhenti rapi.
+- `config.example.yaml` versi lama (masih berisi `telegram:`) dimuat dengan satu peringatan; `config.yaml` lokal
+  (tanpa `telegram:`, `.env` dengan variabel kosong) dimuat tanpa peringatan.
+- Dashboard (AppTest, mode sqlite, DB sintetis dengan event `daily_summary`) terbuka tanpa exception;
+  `report` pada DB yang sama berhasil dan tidak memuat `daily_summary`.
 
 ## Rencana per milestone
 
@@ -58,7 +100,7 @@ Branch kerja: `pengembangan-m1-m7` (dibuat dari `main`; gabungkan dengan `git ch
 ### M5 — uploader
 - Baru: `uploader/sheets.py`, test dengan klien palsu. Dependensi baru: `gspread` (diminta CLAUDE.md; diimpor hanya saat dipakai).
 
-### M6 — bot
+### M6 — bot (dihapus 2026-12-04)
 - Baru: `bot/telegram.py` (klien `sendMessage`, pemroses event dengan batas 15 menit, ringkasan harian), test dengan mock.
 
 ### M7 — run + selftest
@@ -148,7 +190,7 @@ Branch kerja: `pengembangan-m1-m7` (dibuat dari `main`; gabungkan dengan `git ch
 - Perintah tambahan: `upload` (kirim sekali sekarang).
 - Dependensi baru: `gspread`.
 
-### M6
+### M6 (dihapus 2026-12-04; riwayat)
 - Alert dikirim untuk: `diagnosis_changed` yang hasil barunya bermasalah (termasuk diagnosis pertama yang langsung
   bermasalah), `signal_lost`, dan semua `collector_error`. Kembali ke Normal tidak di-alert.
 - Kunci batas frekuensi = (kos, operator, jenis alert); untuk perubahan diagnosis jenisnya memuat hasil baru, jadi
@@ -218,15 +260,11 @@ Branch kerja: `pengembangan-m1-m7` (dibuat dari `main`; gabungkan dengan `git ch
 - [ ] M3: perkiraan pemakaian kuota uji penuh per jam; matikan (`full_interval_minutes: 0`) kalau terlalu boros.
 - [ ] M7: `selftest` dengan HP asli di tiap laptop anggota (Windows/macOS/Linux): semua OK.
 - [ ] M7: `run` ≥ 2 jam dengan 1 HP, lalu dengan 2 HP: tidak ada error di log, jendela diagnosis muncul tiap 10 menit,
-      speedtest sesuai jadwal, baris masuk Sheets, alert/ringkasan sampai.
+      speedtest sesuai jadwal, baris masuk Sheets, kejadian tampil di dashboard.
 - [ ] M7: Ctrl+C saat `run` (termasuk saat uji penuh berjalan): berhenti rapi, data terakhir tersimpan.
 - [ ] M7: cabut-pasang HP dan matikan-nyalakan internet saat `run`: bagian lain tetap jalan, pulih sendiri.
 - [ ] M7: laptop sleep/lid tertutup saat `run`: cek perilaku setelah bangun (jendela "Data kurang" diharapkan).
 - [ ] M7: Orange Pi/Linux: jalankan sebagai layanan (systemd), SIGTERM berhenti rapi.
-- [ ] M6: buat bot + grup, isi `.env`, `summary --send`: pesan sampai, emoji dan tanda minus tampil benar.
-- [ ] M6: cabut HP saat `run`: alert "gangguan alat ukur" datang sekali, bukan tiap 10 detik.
-- [ ] M6: paksa sinyal putus (mode pesawat ±10 menit): alert 🔴 datang setelah jendela selesai; masuk laporan.
-- [ ] M6: ringkasan harian datang sekali pada jam yang diatur (coba set `daily_summary_time` beberapa menit ke depan).
 - [ ] M5: buat service account + spreadsheet bersama, isi `.env`/config, jalankan `upload`: tab dan judul kolom dibuat,
       baris masuk, dan `uploaded` menjadi 1 di SQLite.
 - [ ] M5: matikan internet saat `run`, nyalakan lagi: baris tertunda terkirim semua, tidak ada yang hilang.
@@ -247,7 +285,7 @@ Keputusan desain:
   Dengan begitu skema SQLite, kolom Sheets, agregasi per menit, diagnosis per operator, laporan, dan dashboard tidak
   perlu kolom baru. HP satu entri tetap memakai serial biasa (data lama tetap satu seri).
 - Collector membaca `dumpsys` sekali per HP fisik (`Config.device_serials()`), lalu `_store_slot` per entri. `max_devices`
-  menghitung HP fisik. HP putus -> satu event per operator (alert bot per operator).
+  menghitung HP fisik. HP putus -> satu event per operator.
 - Validasi: `source_ip` hanya di satu slot per HP, dan satu `source_ip` tidak boleh dipakai dua entri (hasil uji akan dicatat
   untuk operator yang salah). Slot tanpa `source_ip` di HP dual-SIM: speedtest dan selftest memberi keterangan
   "bukan SIM data" (selftest: LEWATI), bukan peringatan "source_ip belum diisi".
@@ -269,7 +307,6 @@ Perlu uji manual:
 
 - HP dual-SIM dua slot sekaligus: hanya SIM data yang bisa diuji kecepatannya (tethering), jadi "Sel padat" untuk SIM lain
   selalu "tidak tersedia".
-- Batas frekuensi alert bot hanya di memori (hilang saat restart).
 - `diagnose --rerun` membuat baris diagnosis ganda di Google Sheets (baris lama tidak dihapus dari sheet).
 - Uploader "minimal sekali": batch bisa ganda di sheet kalau jawaban API hilang; belum ada dedup.
 - Data Xiaomi asli di `data/ceksinyal_xiaomi.db` BELUM dikoreksi (verifikasi dilakukan pada salinan). Untuk memperbaikinya:

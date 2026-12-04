@@ -417,39 +417,6 @@ def cmd_upload(cfg: Config, adb: Adb, args: argparse.Namespace) -> int:
         conn.close()
 
 
-def cmd_summary(cfg: Config, adb: Adb, args: argparse.Namespace) -> int:
-    from datetime import timedelta
-
-    from .bot.telegram import Notifier, TelegramClient, TelegramError, make_client
-
-    conn = _open_existing_db(cfg, args)
-    if conn is None:
-        return 1
-    try:
-        client = make_client(cfg)
-        if args.send and client is None:
-            log.error("bot belum siap: isi TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID di .env")
-            return 1
-        notifier = Notifier(cfg, conn, client or TelegramClient("", ""))
-        now = db.utc_now()
-        if args.hours:
-            start = now - timedelta(hours=args.hours)
-        else:
-            start = now.astimezone(cfg.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        text = notifier.summary_text(start, now)
-        print(text)
-        if args.send:
-            try:
-                client.send(text)
-            except TelegramError as exc:
-                log.error("%s", exc)
-                return 1
-            print("\nTerkirim ke Telegram.")
-        return 0
-    finally:
-        conn.close()
-
-
 def cmd_run(cfg: Config, adb: Adb, args: argparse.Namespace) -> int:
     from . import runner
 
@@ -468,7 +435,7 @@ def cmd_run(cfg: Config, adb: Adb, args: argparse.Namespace) -> int:
 def cmd_selftest(cfg: Config, adb: Adb, args: argparse.Namespace) -> int:
     from . import selftest
 
-    checks = selftest.run_checks(cfg, adb, send_test=args.send_test)
+    checks = selftest.run_checks(cfg, adb)
     _print_table(["PEMERIKSAAN", "STATUS", "KETERANGAN"], [[c.name, c.status, c.detail] for c in checks])
     failed = sum(1 for c in checks if c.status == selftest.FAIL)
     warned = sum(1 for c in checks if c.status == selftest.WARN)
@@ -584,14 +551,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("upload", parents=[common], help="kirim baris yang belum ter-upload ke Google Sheets sekarang")
     p.set_defaults(func=cmd_upload)
 
-    p = sub.add_parser("summary", parents=[common], help="tampilkan ringkasan hari ini (seperti ringkasan harian bot)")
-    p.add_argument("--send", action="store_true", help="kirim juga ke Telegram")
-    p.add_argument("--hours", type=float, help="periode N jam terakhir (bawaan: sejak 00:00 waktu lokal)")
-    p.add_argument("--db", help="path database (bawaan: database di config)")
-    p.set_defaults(func=cmd_summary)
-
     p = sub.add_parser("run", parents=[common],
-                       help="jalankan semuanya: collector, speedtest, diagnosis, uploader, bot")
+                       help="jalankan semuanya: collector, speedtest, diagnosis, uploader")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("dashboard", parents=[common], help="jalankan dashboard web (Streamlit) di laptop ini")
@@ -604,8 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-browser", action="store_true", help="jangan membuka browser otomatis")
     p.set_defaults(func=cmd_dashboard)
 
-    p = sub.add_parser("selftest", parents=[common], help="cek config, kos, ADB/HP, tethering, Sheets, dan bot")
-    p.add_argument("--send-test", action="store_true", help="kirim juga satu pesan uji ke Telegram")
+    p = sub.add_parser("selftest", parents=[common], help="cek config, kos, ADB/HP, tethering, dan Sheets")
     p.set_defaults(func=cmd_selftest)
     return parser
 
