@@ -17,6 +17,7 @@ STATUS_COLORS = {"Baik": "#0ca30c", "Cukup": "#fab219", "Buruk": "#d03b3b"}
 PROBLEM_TINT = "#d03b3b"
 MUTED = "#898781"
 TIME_FORMAT = "%d/%m %H:%M"
+MIN_POINTS_FOR_LINE = 5  # seri uji kecepatan dengan lebih sedikit uji: titik saja, tanpa garis (bukan tren)
 
 
 def series_colors(names: list[str]) -> dict[str, str]:
@@ -42,13 +43,11 @@ def timeline(points: pd.DataFrame, periods: pd.DataFrame, cats: Categories, colo
     x_domain = None
     if not points.empty:
         x_domain = [points["ts"].min().isoformat(), points["ts"].max().isoformat()]
-    span_hours = 0.0 if points.empty else (points["ts"].max() - points["ts"].min()).total_seconds() / 3600
-    time_format = "%H:%M" if span_hours <= 24 else TIME_FORMAT
     charts = []
     for i, metric in enumerate(metrics):
         last = i == len(metrics) - 1
         x = alt.X("ts:T", title=None,
-                  axis=alt.Axis(format=time_format, labelOverlap=True, tickCount=6, labels=last, ticks=last),
+                  axis=alt.Axis(format=TIME_FORMAT, labelOverlap=True, tickCount=6, labels=last, ticks=last),
                   scale=alt.Scale(domain=x_domain) if x_domain else alt.Undefined)
         label, unit = METRIC_LABELS[metric]
         poor, good = cats.bounds(metric)
@@ -73,6 +72,13 @@ def timeline(points: pd.DataFrame, periods: pd.DataFrame, cats: Categories, colo
         thresholds = pd.DataFrame({"batas": [poor, good], "arti": [f"di bawah ini: Buruk ({poor:g})", f"mulai dari ini: Baik ({good:g})"]})
         layers.append(alt.Chart(thresholds).mark_rule(color=MUTED, strokeDash=[2, 3], strokeWidth=1).encode(
             y="batas:Q", tooltip=[alt.Tooltip("arti:N", title="Batas")]))
+        if x_domain:  # label kecil di ujung kanan garis: "Baik" di atas batas Baik, "Buruk" di bawah batas Buruk
+            labels = pd.DataFrame({"batas": [good, poor], "teks": ["Baik", "Buruk"], "dy": [-6, 7],
+                                   "ts": [points["ts"].max()] * 2})
+            for _, row in labels.iterrows():
+                layers.append(alt.Chart(labels[labels["teks"] == row["teks"]]).mark_text(
+                    align="right", baseline="middle", dx=-2, dy=int(row["dy"]), fontSize=10, color=MUTED,
+                ).encode(x=alt.X("ts:T"), y="batas:Q", text="teks:N"))
         tooltip = [alt.Tooltip("ts:T", title="Waktu", format=TIME_FORMAT),
                    alt.Tooltip(f"{metric}:Q", title=f"{label} ({unit})", format=".1f")]
         base = alt.Chart(points)
@@ -111,20 +117,27 @@ def category_bars(shares: pd.DataFrame, title: str) -> alt.LayerChart:
 
 def speed_chart(tests: pd.DataFrame, field: str, title: str, palette: dict[str, str],
                 good: float | None = None, poor: float | None = None) -> alt.LayerChart:
-    """Hasil uji kecepatan terhadap waktu, satu garis per seri (kolom `seri`)."""
+    """Hasil uji kecepatan terhadap waktu, satu garis per seri (kolom `seri`).
+
+    Seri dengan kurang dari MIN_POINTS_FOR_LINE uji hanya digambar sebagai titik: dua titik yang disambung garis
+    terlihat seperti tren padahal belum.
+    """
     df = tests.dropna(subset=[field])
+    counts = df.groupby("seri")[field].transform("size")
+    lined = df[counts >= MIN_POINTS_FOR_LINE]
     shown = {name: palette[name] for name in palette if name in set(df["seri"])}
     x = alt.X("ts:T", title=None, axis=alt.Axis(format=TIME_FORMAT, labelOverlap=True, tickCount=6))
     y = alt.Y(f"{field}:Q", title=title, scale=alt.Scale(zero=True))
     tooltip = [alt.Tooltip("seri:N", title="Operator"), alt.Tooltip("ts:T", title="Waktu", format=TIME_FORMAT),
                alt.Tooltip(f"{field}:Q", title=title, format=".1f"), alt.Tooltip("method:N", title="Jenis uji")]
-    base = alt.Chart(df)
     multi = len(shown) > 1
     layers = [
-        base.mark_line(strokeWidth=2, strokeJoin="round").encode(x=x, y=y, color=_color("seri", shown, legend=multi)),
-        base.mark_point(size=28, filled=True, opacity=1).encode(
-            x=x, y=y, color=_color("seri", shown, legend=False), tooltip=tooltip),
+        alt.Chart(df).mark_point(size=28 if len(lined) == len(df) else 60, filled=True, opacity=1).encode(
+            x=x, y=y, color=_color("seri", shown, legend=multi), tooltip=tooltip),
     ]
+    if not lined.empty:
+        layers.insert(0, alt.Chart(lined).mark_line(strokeWidth=2, strokeJoin="round").encode(
+            x=x, y=y, color=_color("seri", shown, legend=False)))
     limits = [(v, t) for v, t in ((poor, "di bawah ini: Buruk"), (good, "mulai dari ini: Baik")) if v is not None]
     if limits:
         rules_df = pd.DataFrame({"batas": [v for v, _ in limits], "arti": [f"{t} ({v:g})" for v, t in limits]})

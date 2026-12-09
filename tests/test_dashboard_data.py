@@ -347,6 +347,12 @@ def test_recommendation_tie_uses_rsrp():
     ds = data.Dataset(frame(meas, "measurements"), frame([], "speedtests"), frame(diag, "diagnoses"), frame([], "events"))
     rec = data.recommendations(ds)[0]
     assert rec.best == "B" and "median RSRP" in rec.reason
+    assert rec.tie and rec.tied == ["B", "A"] and rec.normal_share == 1.0 and rec.rsrp == {"A": -95, "B": -85}
+
+
+def test_recommendation_not_tie(ds):
+    rec = {r.kos: r for r in data.recommendations(ds)}["Garden House"]
+    assert rec.best == "Telkomsel" and not rec.tie and rec.tied == ["Telkomsel"]
 
 
 # ------------------------------------------------------------ kualitas data
@@ -431,10 +437,35 @@ def test_quality_level_weakest_link_and_cause():
     cats = data.Categories()
     lv = data.quality_level(_minutes(-85, 25), _speeds(), cats)
     assert (lv.level, lv.name, lv.cause) == (5, "Sangat baik", None)
-    lv = data.quality_level(_minutes(-85, 3), _speeds(), cats)  # sinyal kuat tapi kotor
-    assert (lv.level, lv.limiting) == (3, "sinr") and "terganggu" in lv.cause
+    lv = data.quality_level(_minutes(-85, -3), _speeds(), cats)  # sinyal kuat tapi kotor (di bawah batas Buruk)
+    assert (lv.level, lv.limiting) == (2, "sinr") and "terganggu" in lv.cause and "SINR −3,0 dB" in lv.cause
     lv = data.quality_level(_minutes(-85, 25), _speeds(("2026-11-18T05:10:00+00:00", 1.5)), cats)
-    assert (lv.level, lv.limiting) == (2, "download") and "lambat" in lv.cause
+    assert (lv.level, lv.limiting) == (2, "download") and "lambat" in lv.cause and "1,5 Mbps" in lv.cause
+
+
+@pytest.mark.parametrize("rsrp,sinr,speed,limiting,expected,forbidden", [
+    # Level 3 = rentang Cukup: diagnosis tetap Normal, jadi kalimatnya tidak boleh menyebut masalah.
+    (-85, 5, None, "sinr", "Sinyal kurang bersih (SINR 5,0 dB), tetapi belum tergolong interferensi.",
+     "terganggu oleh sinyal lain"),
+    (-105, 25, None, "rsrp", "Sinyal dari menara agak redup (−105 dBm), tetapi belum tergolong lemah.",
+     "lemah sampai"),
+    (-85, 25, 5.0, "download", "Kecepatan internet sedang-sedang saja (5,0 Mbps pada uji terakhir)", "menara ramai"),
+])
+def test_level3_cause_is_soft(rsrp, sinr, speed, limiting, expected, forbidden):
+    speeds = _speeds(("2026-11-18T05:10:00+00:00", speed)) if speed is not None else _speeds()
+    lv = data.quality_level(_minutes(rsrp, sinr), speeds, data.Categories())
+    assert (lv.level, lv.limiting) == (3, limiting)
+    assert expected in lv.cause and forbidden not in lv.cause
+
+
+def test_level_weak_rsrp_cause_shows_value():
+    lv = data.quality_level(_minutes(-115, 25), _speeds(), data.Categories())
+    assert lv.level == 2 and lv.cause == "Sinyal dari menara lemah sampai di titik ini (−115 dBm)."
+
+
+def test_fmt_num():
+    assert data.fmt_num(-104.6, 0, "dBm") == "−105 dBm" and data.fmt_num(5.25, 1, "dB") == "5,2 dB"
+    assert data.fmt_num(-0.04, 1, "dB") == "0,0 dB" and data.fmt_num(None) == "–"
 
 
 def test_quality_level_uses_recent_window_and_fresh_speed():

@@ -17,6 +17,7 @@ from ..diagnosis import rules
 from . import charts, data, settings as settings_mod
 from .data import GOOD, FAIR, POOR, NO_DATA, Card, Categories, Dataset
 
+CREDIT = "Tugas besar ET4132 Kapita Selekta Teknik Telekomunikasi, ITB (Kelompok 2)."
 VIEW_HOME, VIEW_DETAIL = "Beranda", "Detail lebih lanjut"
 VIEWS = [VIEW_HOME, VIEW_DETAIL]
 TABS = ["Ringkasan teknis", "Linimasa", "Perbandingan", "Kecepatan", "Kejadian", "Kualitas data", "Cara membaca"]
@@ -40,6 +41,7 @@ DIAGNOSIS_PLAIN = {
 BARS = ("▂", "▃", "▅", "▆", "█")
 LEVEL_COLOR = {5: "green", 4: "green", 3: "orange", 2: "red", 1: "red"}
 LEVEL_ICON = {5: "✅", 4: "✅", 3: "⚠️", 2: "⛔", 1: "⛔", 0: "📵"}
+HOME_COLUMNS = 3
 
 
 def level_bars(level: int | None) -> str:
@@ -67,9 +69,28 @@ def diagnosis_icon(result: str | None) -> str:
 
 
 def num(value: float | None, digits: int = 0, unit: str = "") -> str:
-    if value is None or pd.isna(value):
-        return "–"
-    return (f"{value:.{digits}f}".replace("-", "−").replace(".", ",") + f" {unit}").strip()
+    return data.fmt_num(value, digits, unit)
+
+
+def join_names(names: list[str]) -> str:
+    """["A", "B", "C"] -> "A, B, dan C"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" dan {names[-1]}"
+
+
+def recommendation_text(rec: data.Recommendation) -> str:
+    """Kalimat Beranda. Kalau seri (porsi Normal sama), jangan klaim satu operator "paling jarang bermasalah"."""
+    if not rec.tie:
+        return f"Dari pengukuran selama ini, {rec.best} paling jarang bermasalah di kos ini."
+    how = "jarang" if (rec.normal_share or 0) >= 0.5 else "sering"
+    text = f"{join_names(rec.tied)} sama-sama {how} bermasalah"
+    others = [(name, rec.rsrp.get(name)) for name in rec.tied if name != rec.best]
+    best_rsrp, (other, other_rsrp) = rec.rsrp.get(rec.best), others[0]
+    if best_rsrp is not None and other_rsrp is not None and round(best_rsrp) > round(other_rsrp):
+        text += (f"; sinyal {rec.best} lebih kuat ({num(best_rsrp)} dibanding {num(other_rsrp, 0, 'dBm')}"
+                 f"{' milik ' + other if len(rec.tied) > 2 else ''}).")
+    else:
+        text += "; kekuatan sinyalnya pun setara."
+    return text
 
 
 def _stretch(func, *args, **kwargs):
@@ -135,16 +156,17 @@ def page_home(ctx: Context) -> None:
         st.info("Tidak ada data untuk pilihan ini.")
         return
     st.caption(f"Kualitas internet seluler di kos, dinilai 1 sampai 5 seperti bar sinyal di HP, dari "
-               f"{num(ctx.cfg.dashboard.level_window_minutes)} menit pengukuran terakhir.")
+               f"{num(ctx.cfg.dashboard.level_window_minutes)} menit pengukuran terakhir.  \n"
+               f"**5–4** ✅ baik · **3** ⚠️ cukup · **2–1** ⛔ buruk · **0** 📵 tidak ada sinyal")
     recs = {r.kos: r for r in data.recommendations(ctx.view)}
     for kos in sorted({c.kos for c in cards}):
         st.subheader(kos, anchor=False)
         group = sorted((c for c in cards if c.kos == kos), key=lambda c: c.operator)
         rec = recs.get(kos)
         if rec and rec.best and len(group) > 1:
-            st.success(f"Dari pengukuran selama ini, {rec.best} paling jarang bermasalah di kos ini.",
-                       title=f"Paling bagus di sini: {rec.best}", icon="👍")
-        columns = st.columns(min(3, len(group)))
+            st.success(recommendation_text(rec), title=f"Paling bagus di sini: {rec.best}", icon="👍")
+        # Selalu 3 kolom supaya lebar kartu sama berapa pun jumlah operatornya (di HP menumpuk jadi satu kolom).
+        columns = st.columns(HOME_COLUMNS)
         for i, card in enumerate(group):
             with columns[i % len(columns)]:
                 _level_card(ctx, card)
@@ -311,15 +333,32 @@ def page_speed(ctx: Context) -> None:
              ("upload_mbps", "Kecepatan unggah (Mbps)", None, None), ("ping_ms", "Ping (ms)", None, None)]
     for field, title, good, poor in specs:
         st.subheader(title)
-        if ok[field].notna().sum() == 0:
+        tests = ok.dropna(subset=[field])
+        if tests.empty:
             st.caption("Belum ada data (unggah hanya diukur pada uji penuh)." if field == "upload_mbps" else "Belum ada data.")
             continue
+        if tests.groupby("seri").size().max() <= 1:
+            _single_tests(tests, field, title)  # satu uji per seri: angka saja, bukan grafik berisi satu titik
+            continue
         _stretch(st.altair_chart, charts.speed_chart(ok, field, title, palette, good, poor))
+        if tests.groupby("seri").size().min() < charts.MIN_POINTS_FOR_LINE:
+            st.caption(f"Seri dengan kurang dari {charts.MIN_POINTS_FOR_LINE} uji hanya ditampilkan sebagai titik, "
+                       "karena terlalu sedikit untuk dibaca sebagai tren.")
     if failed:
         bad = s[s["ok"] != 1]
         with st.expander(f"Uji yang gagal ({failed})"):
             _table(pd.DataFrame({"Waktu": ctx.local(bad["ts"]).dt.strftime("%d/%m %H:%M"), "Kos": bad["kos"],
                                  "Operator": bad["operator"], "Jenis": bad["method"], "Penyebab": bad["error"]}))
+
+
+def _single_tests(tests: pd.DataFrame, field: str, title: str) -> None:
+    unit = "ms" if field == "ping_ms" else "Mbps"
+    rows = tests.sort_values("seri")
+    columns = st.columns(min(3, len(rows)))
+    for i, (_, row) in enumerate(rows.iterrows()):
+        with columns[i % len(columns)]:
+            st.metric(row["seri"], num(row[field], 0 if unit == "ms" else 1, unit))
+            st.caption(f"Baru 1 uji, {row['ts']:%d/%m %H:%M}")
 
 
 def _event_text(row: pd.Series) -> str:
@@ -481,14 +520,15 @@ def _sidebar(ds: Dataset, s: settings_mod.DashboardSettings) -> Dataset:
     st.sidebar.caption(f"Sumber: {ds.source}")
     if s.public:
         st.sidebar.caption("Mode publik: nama kos dan HP disamarkan.")
+    st.sidebar.divider()
+    st.sidebar.caption(CREDIT)
     return ds.recent_per_kos(RANGES[choice]).filter(kos=kos or kos_names, operators=operators or operators_all)
 
 
 def main() -> None:
     st.set_page_config(page_title="CekSinyal", page_icon="📶", layout="wide")
     st.title("📶 CekSinyal")
-    st.caption("Seberapa bagus internet seluler di kos, dan kenapa. "
-               "Tugas besar ET4132 Kapita Selekta Teknik Telekomunikasi, ITB (Kelompok 2).")
+    st.caption("Seberapa bagus internet seluler di kos, dan kenapa.")
     s = settings_mod.resolve(_secrets(), os.environ)
     problem = s.problem()
     if problem:

@@ -498,12 +498,21 @@ LEVEL_USES = {
     1: "Sering gagal tersambung. Telepon dan pesan pun bisa terganggu.",
     0: "HP tidak mendapat layanan dari operator ini di titik ini.",
 }
-# Penjelasan awam untuk besaran yang paling menurunkan level.
+# Penjelasan awam untuk besaran yang paling menurunkan level. {v} = nilai besaran itu (format tampilan).
+# Level 1-2 = di bawah batas "Buruk" (batas yang sama dengan diagnosis Cakupan lemah/Interferensi), jadi boleh
+# menyebutnya masalah. Level 3 = rentang "Cukup": kalimatnya lunak dan TIDAK menyebut interferensi/lemah sebagai
+# masalah, supaya Beranda tidak bertentangan dengan diagnosis Normal di Detail.
 LEVEL_CAUSES = {
-    "rsrp": "Sinyal dari menara lemah sampai di titik ini.",
-    "sinr": "Sinyal terganggu oleh sinyal lain (tidak bersih).",
-    "download": "Sinyalnya ada, tetapi internet sedang lambat (menara ramai).",
+    "rsrp": "Sinyal dari menara lemah sampai di titik ini ({v}).",
+    "sinr": "Sinyal terganggu oleh sinyal lain, tidak bersih (SINR {v}).",
+    "download": "Sinyalnya ada, tetapi internet sedang lambat ({v} pada uji terakhir; menara ramai).",
 }
+LEVEL_CAUSES_FAIR = {
+    "rsrp": "Sinyal dari menara agak redup ({v}), tetapi belum tergolong lemah.",
+    "sinr": "Sinyal kurang bersih (SINR {v}), tetapi belum tergolong interferensi.",
+    "download": "Kecepatan internet sedang-sedang saja ({v} pada uji terakhir), belum tergolong lambat.",
+}
+LEVEL_VALUE_FORMAT = {"rsrp": (0, "dBm"), "sinr": (1, "dB"), "download": (1, "Mbps")}
 SPEED_FRESH_MINUTES = 30  # uji kecepatan lebih lama dari ini sebelum data terakhir tidak ikut menentukan level
 LEVEL_METRICS = ("rsrp", "sinr", "download")
 
@@ -515,6 +524,7 @@ class Level:
     limiting: str | None = None            # besaran yang paling menurunkan level (rsrp/sinr/download)
     window_minutes: float = 15.0
     pct_no_service: float | None = None
+    values: dict[str, float] = field(default_factory=dict)  # nilai tiap besaran yang dinilai (median/uji terakhir)
 
     @property
     def name(self) -> str:
@@ -530,7 +540,9 @@ class Level:
         """Penyebab yang ditampilkan hanya kalau level di bawah Baik."""
         if self.level is None or self.level >= 4 or self.level == 0 or self.limiting is None:
             return None
-        return LEVEL_CAUSES[self.limiting]
+        digits, unit = LEVEL_VALUE_FORMAT[self.limiting]
+        value = fmt_num(self.values.get(self.limiting), digits, unit)
+        return (LEVEL_CAUSES_FAIR if self.level == 3 else LEVEL_CAUSES)[self.limiting].format(v=value)
 
 
 def level_cuts(metric: str, cats: Categories) -> tuple[float, float, float, float]:
@@ -574,7 +586,8 @@ def quality_level(measurements: pd.DataFrame, speedtests: pd.DataFrame, cats: Ca
     if "rsrp" not in by_metric and "sinr" not in by_metric:
         return Level(None, by_metric, window_minutes=window_minutes, pct_no_service=no_service)
     limiting = min(by_metric, key=lambda m: (by_metric[m], LEVEL_METRICS.index(m)))
-    return Level(by_metric[limiting], by_metric, limiting, window_minutes, no_service)
+    return Level(by_metric[limiting], by_metric, limiting, window_minutes, no_service,
+                 {m: float(values[m]) for m in by_metric})
 
 
 def format_ago(minutes: float) -> str:
@@ -691,6 +704,14 @@ class Recommendation:
     kos: str
     best: str | None
     reason: str
+    tied: list[str] = field(default_factory=list)  # operator dengan porsi Normal sama dengan `best` (termasuk best)
+    normal_share: float | None = None              # porsi jendela Normal milik `best`
+    rsrp: dict[str, float | None] = field(default_factory=dict)  # median RSRP tiap operator yang dibandingkan
+
+    @property
+    def tie(self) -> bool:
+        """Seri: lebih dari satu operator punya porsi jendela Normal yang sama; pemenang hanya ditentukan RSRP."""
+        return len(self.tied) > 1
 
 
 def recommendations(ds: Dataset) -> list[Recommendation]:
@@ -714,8 +735,19 @@ def recommendations(ds: Dataset) -> list[Recommendation]:
         else:
             reason = (f"Diagnosis setara ({share:.0%} jendela Normal); median RSRP lebih tinggi "
                       f"({_dbm(rsrp)} dibanding {second} {_dbm(rsrp2)}).")
-        out.append(Recommendation(kos, best, reason))
+        tied = [r[0] for r in ranked if r[1] == share]
+        out.append(Recommendation(kos, best, reason, tied, share, {r[0]: r[2] for r in ranked}))
     return out
+
+
+def fmt_num(value: Any, digits: int = 0, unit: str = "") -> str:
+    """Angka untuk tampilan: koma desimal, minus "−", "–" kalau kosong. Mis. -104.6 -> "−105 dBm"."""
+    if value is None or pd.isna(value):
+        return "–"
+    text = f"{value:.{digits}f}"
+    if float(text) == 0:
+        text = text.lstrip("-")  # -0.4 dibulatkan jadi "0", bukan "−0"
+    return (text.replace("-", "−").replace(".", ",") + f" {unit}").strip()
 
 
 def _dbm(value: float | None) -> str:
