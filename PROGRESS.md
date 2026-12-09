@@ -463,6 +463,35 @@ Perlu uji manual:
 - [ ] Di Streamlit Cloud: kos yang sudah berhenti mengukur tetap tampil di "24 jam terakhir" dengan data terakhirnya.
 - [ ] Tambah kos baru (atau ganti alias di secrets), klik "Muat ulang data": kos baru langsung terpilih tanpa refresh browser.
 
+## Perbaikan tampilan dashboard (2026-12-09)
+
+Masalah dari data asli: Beranda menulis "Cukup 3/5, penyebab utama: Sinyal terganggu oleh sinyal lain" untuk Tri di
+Kosmo, padahal Perbandingan menunjukkan 100% jendela Normal; rekomendasi "Telkomsel paling jarang bermasalah" muncul
+walau Telkomsel dan Tri sama-sama 100% Normal.
+
+Keputusan desain:
+- Kalimat penyebab level 3 (rentang Cukup) dipisah dari level 1-2 (`LEVEL_CAUSES_FAIR` vs `LEVEL_CAUSES`). Level 3
+  tidak menyebut interferensi/lemah/lambat sebagai masalah, karena diagnosis baru menyebutnya kalau nilainya di bawah
+  batas Buruk. Kalimat memuat nilai besaran pembatas (`Level.values`, format `data.fmt_num`: koma desimal, "−").
+- Beranda kini menampilkan angka di kalimat penyebab (dBm, SINR ... dB, Mbps); singkatan RSRP/RSRQ tetap tidak muncul.
+- `Recommendation.tied`/`tie`/`normal_share`/`rsrp`: kalau porsi Normal sama, teks Beranda menyebut semua operator yang
+  seri dan bahwa pemenang hanya unggul di kekuatan sinyal (atau "setara" kalau RSRP sama setelah dibulatkan).
+- `.streamlit/config.toml`: aksen `#1f6feb` (kontras 4,6:1 di latar terang/teks putih, 4,1:1 di latar gelap) untuk
+  `[theme]`, `[theme.light]`, `[theme.dark]` supaya pilihan tema terang/gelap tetap ada. File ini di-commit;
+  `secrets.toml` tetap di-.gitignore.
+- Beranda: `st.columns(3)` tetap (lebar kartu sama berapa pun operatornya; di layar <= 640 px menumpuk), ringkasan
+  "5–4 baik · 3 cukup · 2–1 buruk · 0 tidak ada sinyal" di atas kartu, keterangan ET4132 pindah ke bawah sidebar.
+- Linimasa: sumbu waktu selalu dd/mm HH:MM; label kecil "Baik"/"Buruk" di ujung kanan garis batas (bukan arsiran).
+- Kecepatan: seri < 5 uji hanya titik (`charts.MIN_POINTS_FOR_LINE`); besaran yang tiap serinya baru 1 uji tampil
+  sebagai `st.metric` + waktu uji, bukan grafik satu titik.
+
+Perlu uji manual:
+- [ ] Buka di HP asli (~390 px): kartu Beranda menumpuk satu kolom, kepala halaman tidak lagi makan setengah layar.
+  (Di sesi ini jendela Chrome tidak bisa dikecilkan di bawah lebar desktop, jadi tampilan HP belum dicek.)
+- [ ] Tema terang dan gelap: chip filter, tab aktif, dan tombol terpilih biru dan terbaca.
+- [ ] Data asli Kosmo: Tri level 3 kini menulis "Sinyal kurang bersih (SINR … dB), tetapi belum tergolong
+  interferensi."; rekomendasi menulis "Telkomsel dan Tri sama-sama jarang bermasalah; …".
+
 ## TODO / keterbatasan dashboard
 
 - Diperbaiki: spreadsheet ber-locale Indonesia (`in_ID`) mengembalikan angka berformat "25,68" sehingga grafik

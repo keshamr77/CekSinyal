@@ -465,7 +465,8 @@ Repo ini publik dan dashboard bisa dibuka lewat link, jadi:
 1. **Service account khusus baca.** Di Google Cloud Console (project yang sama dengan uploader boleh), buat service
    account baru, mis. `dashboard-baca`, dan unduh kunci JSON-nya. Buka spreadsheet bersama → *Share* → masukkan email
    service account itu sebagai **Viewer**. (Jangan pakai service account uploader yang berhak menulis.)
-2. **Push repo ke GitHub**, termasuk folder `dashboard/` dan `.streamlit/secrets.toml.example`. Pastikan
+2. **Push repo ke GitHub**, termasuk folder `dashboard/`, `.streamlit/secrets.toml.example`, dan
+   `.streamlit/config.toml` (tema: warna aksen biru, karena merah/oranye/hijau sudah berarti Buruk/Cukup/Baik). Pastikan
    `.streamlit/secrets.toml`, `.env`, `config.yaml`, dan file JSON kredensial **tidak** ikut (sudah di `.gitignore`).
 3. Buka <https://share.streamlit.io>, masuk dengan akun GitHub, lalu **Create app** → *Deploy a public app from GitHub*.
    Isi: *Repository* = repo ini, *Branch* = branch yang dipakai, *Main file path* = `dashboard/streamlit_app.py`.

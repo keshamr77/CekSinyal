@@ -1,0 +1,14 @@
+# Tema dashboard CekSinyal (ikut di-commit; rahasia ada di secrets.toml yang di-.gitignore).
+# Aksen biru netral: merah/oranye/hijau sudah berarti Buruk/Cukup/Baik di aplikasi ini, jadi chip filter,
+# tab aktif, dan tombol terpilih tidak boleh memakai warna itu.
+# #1f6feb: kontras 4,6:1 dengan teks putih / latar terang dan 4,1:1 dengan latar gelap bawaan.
+# Bagian [theme.light] dan [theme.dark] dipakai supaya pengguna tetap bisa memilih tema terang/gelap.
+
+[theme]
+primaryColor = "#1f6feb"
+
+[theme.light]
+primaryColor = "#1f6feb"
+
+[theme.dark]
+primaryColor = "#1f6feb"

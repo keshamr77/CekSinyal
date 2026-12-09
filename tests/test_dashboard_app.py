@@ -12,6 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from ceksinyal import db  # noqa: E402
 from ceksinyal.dashboard import app as app_mod  # noqa: E402
+from ceksinyal.dashboard import data  # noqa: E402
 from tests.dashboard_helpers import SERIAL_A, SERIAL_B, SERIAL_C, make_db  # noqa: E402
 
 ENTRY = str(Path(__file__).resolve().parent.parent / "dashboard" / "streamlit_app.py")
@@ -91,7 +92,9 @@ def test_each_tab_has_content(run_app, db_path):
     for tab in at.tabs:
         assert len(tab.children) > 0, tab.label
     charts = at.get("vega_lite_chart")
-    assert len(charts) == 2 * 3 + 1 + 3  # linimasa (2 operator x 3 besaran) + perbandingan + unduh/unggah/ping
+    # linimasa (2 operator x 3 besaran) + perbandingan + unduh/ping; unggah hanya 1 uji -> angka, bukan grafik
+    assert len(charts) == 2 * 3 + 1 + 2
+    assert any("Telkomsel" in m.label and m.value == "6,0 Mbps" for m in at.metric)
 
 
 def test_private_mode_and_aliases(run_app, db_path, tmp_path):
@@ -170,7 +173,10 @@ def test_home_page_is_simple_level_view(run_app, db_path):
                      "Telkomsel paling jarang bermasalah", "Alat ukur tidak mengirim data"):
         assert expected in text, expected
     assert ":green[" in text or ":orange[" in text or ":red[" in text  # bar sinyal berwarna
-    for technical in ("RSRP", "dBm", "SINR"):  # Beranda tanpa istilah teknis
+    assert "5–4** ✅ baik · **3** ⚠️ cukup" in text  # ringkasan level di atas kartu
+    assert "ET4132" not in text.split("Kos 1")[0]  # keterangan tugas besar pindah ke sidebar
+    assert any("ET4132" in str(c.value) for c in at.sidebar.caption)
+    for technical in ("RSRP", "RSRQ"):  # Beranda tanpa singkatan teknis (nilai dBm/SINR hanya di kalimat penyebab)
         assert technical not in text.split("Arti level")[0], technical
     for secret in ("Garden House", "Kos Melati", SERIAL_A, SERIAL_B, SERIAL_C):
         assert secret not in text, secret
@@ -215,3 +221,34 @@ def test_new_kos_selected_after_reload(run_app, tmp_path):
     next(b for b in at.button if b.label == "Muat ulang data").click().run()
     assert next(w for w in at.multiselect if w.key == "filter_kos").value == ["Kos Mawar"]
     assert not at.exception
+
+
+def _rec(best, tied, share, rsrp):
+    return data.Recommendation("k", best, "", tied, share, rsrp)
+
+
+def test_recommendation_text_tie_and_not_tie():
+    tie = app_mod.recommendation_text(_rec("Telkomsel", ["Telkomsel", "Tri"], 1.0, {"Telkomsel": -68.2, "Tri": -81.4}))
+    assert tie == ("Telkomsel dan Tri sama-sama jarang bermasalah; sinyal Telkomsel lebih kuat "
+                   "(−68 dibanding −81 dBm).")
+    assert "paling jarang" not in tie
+    equal = app_mod.recommendation_text(_rec("A", ["A", "B"], 0.2, {"A": -90.0, "B": -90.2}))
+    assert equal == "A dan B sama-sama sering bermasalah; kekuatan sinyalnya pun setara."
+    single = app_mod.recommendation_text(_rec("Telkomsel", ["Telkomsel"], 0.9, {"Telkomsel": -80.0, "Tri": -70.0}))
+    assert single == "Dari pengukuran selama ini, Telkomsel paling jarang bermasalah di kos ini."
+
+
+def test_speed_chart_points_only_for_few_tests():
+    import pandas as pd
+    from ceksinyal.dashboard import charts
+
+    ts = pd.date_range("2026-11-15 08:00", periods=6, freq="15min")
+    tests = pd.DataFrame({"ts": list(ts[:2]) + list(ts), "seri": ["A"] * 2 + ["B"] * 6,
+                          "download_mbps": [1.0, 2.0] + [5.0] * 6, "method": "light"})
+    spec = charts.speed_chart(tests, "download_mbps", "Unduh", {"A": "#111111", "B": "#222222"}).to_dict()
+    marks = [layer["mark"]["type"] for layer in spec["layer"]]
+    assert marks.count("line") == 1 and marks.count("point") == 1
+    line_data = spec["datasets"][spec["layer"][marks.index("line")]["data"]["name"]]
+    assert {row["seri"] for row in line_data} == {"B"}  # seri A (2 uji) tanpa garis
+    few = charts.speed_chart(tests[tests["seri"] == "A"], "download_mbps", "Unduh", {"A": "#111111"}).to_dict()
+    assert [layer["mark"]["type"] for layer in few["layer"]] == ["point"]
